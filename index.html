@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Bilgi Grafiği Görselleştirici</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://d3js.org/d3.v7.min.js"></script>
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f3f4f6;
+            color: #111827;
+        }
+        .link {
+            stroke: #6b7280;
+            stroke-opacity: 0.6;
+        }
+        .link-inferred {
+            stroke: #d97706;
+            stroke-opacity: 0.8;
+            stroke-dasharray: 5, 5;
+        }
+        .link-label {
+            font-size: 10px;
+            fill: #374151;
+        }
+        .node text {
+            font-size: 12px;
+            font-weight: 500;
+            paint-order: stroke;
+            stroke: #ffffff;
+            stroke-width: 3px;
+            fill: #111827;
+        }
+        .node-Person { fill: #3b82f6; }
+        .node-Country { fill: #10b981; }
+        .node-Occupation { fill: #a855f7; }
+        .node-Theory { fill: #ec4899; }
+        .node-University { fill: #f59e0b; }
+        .node-Kıta { fill: #14b8a6; }
+        .node-selected {
+            stroke: #ef4444;
+            stroke-width: 4px;
+        }
+    </style>
+</head>
+<body class="overflow-hidden h-screen flex flex-col md:flex-row">
+
+    <!-- Ana Görselleştirme Alanı -->
+    <main class="flex-1 relative h-full">
+        <svg id="kg-svg" class="w-full h-full"></svg>
+        <div class="absolute top-4 left-4 p-4 bg-white/80 backdrop-blur-sm rounded-lg shadow-md">
+            <h1 class="text-xl font-bold text-gray-800">Bilgi Grafiği: Einstein</h1>
+            <p class="text-sm text-gray-600">Düğümlere tıklayarak detayları görün.</p>
+            <div class="flex items-center space-x-4 mt-2">
+                <div class="flex items-center">
+                    <div class="w-4 h-1 bg-[#6b7280] mr-2"></div>
+                    <span class="text-xs">Veri</span>
+                </div>
+                <div class="flex items-center">
+                    <div class="w-4 h-1 border-t-2 border-dashed border-[#d97706] mr-2"></div>
+                    <span class="text-xs">Çıkarım</span>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- Bilgi Paneli -->
+    <aside id="info-panel" class="w-full md:w-96 h-1/3 md:h-full bg-white shadow-2xl p-6 overflow-y-auto transition-all transform md:translate-x-0">
+        <h2 class="text-2xl font-bold mb-6 text-gray-900">Detaylar</h2>
+        <div id="info-content">
+            <p class="text-gray-500">Başlamak için lütfen grafikteki bir düğüme (daireye) tıklayın.</p>
+        </div>
+    </aside>
+
+    <script type="module">
+        // 1. Veri Tanımlaması
+        const nodes = [
+            { id: 'Albert_Einstein', class: 'Person', uid: 'Q937', attributes: { doğum_tarihi: '14 Mart 1879', ölüm_tarihi: '18 Nisan 1955' } },
+            { id: 'Almanya', class: 'Country', uid: 'Q183', attributes: { başkenti: 'Berlin' } },
+            { id: 'İsviçre', class: 'Country', uid: 'Q39', attributes: {} },
+            { id: 'Teorik_Fizikçi', class: 'Occupation', uid: null, attributes: {} },
+            { id: 'Görelilik_Teorisi', class: 'Theory', uid: 'Q11409', attributes: {} },
+            { id: 'Princeton_Üniversitesi', class: 'University', uid: null, attributes: { kuruluş_yılı: '1746' } },
+            { id: 'Avrupa', class: 'Kıta', uid: null, attributes: {} },
+            { id: 'Fizikçi', class: 'Occupation', uid: null, attributes: {} }
+        ];
+
+        const links = [
+            { source: 'Albert_Einstein', target: 'Almanya', label: 'doğmuştur', inferred: false },
+            { source: 'Albert_Einstein', target: 'İsviçre', label: 'vatandaşlığı', inferred: false },
+            { source: 'Albert_Einstein', target: 'Teorik_Fizikçi', label: 'mesleği', inferred: false },
+            { source: 'Albert_Einstein', target: 'Görelilik_Teorisi', label: 'keşfetmiştir', inferred: false },
+            { source: 'Albert_Einstein', target: 'Princeton_Üniversitesi', label: 'çalışmıştır', inferred: false },
+            // Çıkarım için temel veriler
+            { source: 'Almanya', target: 'Avrupa', label: 'kıtası', inferred: false },
+            { source: 'Teorik_Fizikçi', target: 'Fizikçi', label: 'bir alt sınıfıdır', inferred: false },
+            // Çıkarım yapılan ilişkiler
+            { source: 'Albert_Einstein', target: 'Avrupa', label: 'doğduğu_kıta', inferred: true },
+            { source: 'Albert_Einstein', target: 'Fizikçi', label: 'is_a', inferred: true }
+        ];
+
+        // 2. SVG ve Simülasyon Kurulumu
+        const svg = d3.select("#kg-svg");
+        const width = svg.node().getBoundingClientRect().width;
+        const height = svg.node().getBoundingClientRect().height;
+
+        const simulation = d3.forceSimulation(nodes)
+            .force("link", d3.forceLink(links).id(d => d.id).distance(150))
+            .force("charge", d3.forceManyBody().strength(-400))
+            .force("center", d3.forceCenter(width / 2, height / 2))
+            .force("collision", d3.forceCollide().radius(40));
+
+        const g = svg.append("g");
+
+        // Ok başı (marker) tanımı
+        svg.append("defs").selectAll("marker")
+            .data(["end-normal", "end-inferred"])
+            .enter().append("marker")
+            .attr("id", d => d)
+            .attr("viewBox", "0 -5 10 10")
+            .attr("refX", 25) // Düğüm yarıçapı + biraz boşluk
+            .attr("refY", 0)
+            .attr("markerWidth", 6)
+            .attr("markerHeight", 6)
+            .attr("orient", "auto")
+            .append("path")
+            .attr("d", "M0,-5L10,0L0,5")
+            .attr("fill", d => d === "end-normal" ? "#6b7280" : "#d97706");
+
+        // 3. Link (İlişkiler) Oluşturma
+        const link = g.append("g")
+            .attr("class", "links")
+            .selectAll("path")
+            .data(links)
+            .enter().append("path")
+            .attr("class", d => d.inferred ? "link-inferred" : "link")
+            .attr("marker-end", d => d.inferred ? "url(#end-inferred)" : "url(#end-normal)");
+
+        // İlişki Etiketleri
+        const linkLabels = g.append("g")
+            .attr("class", "link-labels")
+            .selectAll("text")
+            .data(links)
+            .enter().append("text")
+            .attr("class", "link-label")
+            .attr("dy", -5)
+            .attr("text-anchor", "middle")
+            .text(d => d.label);
+
+        // 4. Node (Varlıklar) Oluşturma
+        const node = g.append("g")
+            .attr("class", "nodes")
+            .selectAll("g")
+            .data(nodes)
+            .enter().append("g")
+            .attr("class", "node");
+
+        const circles = node.append("circle")
+            .attr("r", 18)
+            .attr("class", d => `node-${d.class}` || 'node-default')
+            .on("click", (event, d) => {
+                showInfo(d);
+                // Diğer düğümlerden seçili stilini kaldır
+                circles.attr("class", n => `node-${n.class}` || 'node-default');
+                // Tıklanan düğümü seçili yap
+                d3.select(event.currentTarget).attr("class", `node-${d.class} node-selected`);
+            });
+
+        const labels = node.append("text")
+            .attr("dy", 30)
+            .attr("text-anchor", "middle")
+            .text(d => d.id.replace('_', ' '));
+
+        node.call(d3.drag()
+            .on("start", dragstarted)
+            .on("drag", dragged)
+            .on("end", dragended));
+
+        // 5. Simülasyonun 'tick' fonksiyonu
+        simulation.on("tick", () => {
+            link.attr("d", d => `M${d.source.x},${d.source.y} L${d.target.x},${d.target.y}`);
+
+            linkLabels
+                .attr("x", d => (d.source.x + d.target.x) / 2)
+                .attr("y", d => (d.source.y + d.target.y) / 2);
+
+            node.attr("transform", d => `translate(${d.x},${d.y})`);
+        });
+
+        // 6. Sürükleme Fonksiyonları
+        function dragstarted(event, d) {
+            if (!event.active) simulation.alphaTarget(0.3).restart();
+            d.fx = d.x;
+            d.fy = d.y;
+        }
+
+        function dragged(event, d) {
+            d.fx = event.x;
+            d.fy = event.y;
+        }
+
+        function dragended(event, d) {
+            if (!event.active) simulation.alphaTarget(0);
+            d.fx = null;
+            d.fy = null;
+        }
+
+        // 7. Yakınlaştırma (Zoom) Fonksiyonu
+        const zoom = d3.zoom()
+            .scaleExtent([0.3, 3])
+            .on("zoom", (event) => {
+                g.attr("transform", event.transform);
+            });
+        
+        svg.call(zoom);
+
+        // 8. Bilgi Panelini Güncelleme Fonksiyonu
+        const infoContent = d3.select("#info-content");
+
+        function showInfo(d) {
+            infoContent.html(""); // Paneli temizle
+
+            // 1. Varlık (Entity)
+            infoContent.append("h3")
+                .attr("class", "text-xl font-bold mb-2")
+                .text(d.id.replace('_', ' '));
+
+            // 4. Ontoloji (Class)
+            infoContent.append("div")
+                .attr("class", "mb-4")
+                .html(`
+                    <span class="text-xs font-semibold inline-block py-1 px-2 uppercase rounded text-white ${'node-' + d.class}" style="background-color: ${d3.select(`.node-${d.class}`).style('fill')}">
+                        SINIF: ${d.class}
+                    </span>
+                `);
+
+            // 5. Tanımlayıcı (Identifier)
+            if (d.uid) {
+                infoContent.append("div")
+                    .attr("class", "mb-4")
+                    .html(`
+                        <h4 class="font-semibold text-gray-700">Benzersiz Kimlik (UID):</h4>
+                        <p class="text-gray-600">${d.uid}</p>
+                    `);
+            }
+
+            // 3. Öznitelikler (Attributes)
+            const attrs = Object.entries(d.attributes);
+            if (attrs.length > 0) {
+                const attrList = infoContent.append("div")
+                    .attr("class", "mb-4")
+                    .html(`<h4 class="font-semibold text-gray-700">Öznitelikler:</h4>`);
+                
+                const list = attrList.append("ul")
+                    .attr("class", "list-disc list-inside text-gray-600");
+
+                attrs.forEach(([key, value]) => {
+                    list.append("li")
+                        .text(`${key.replace('_', ' ')}: ${value}`);
+                });
+            } else {
+                 infoContent.append("div")
+                    .attr("class", "mb-4")
+                    .html(`<h4 class="font-semibold text-gray-700">Öznitelikler:</h4><p class="text-gray-600">Bu varlık için tanımlı öznitelik yok.</p>`);
+            }
+        }
+    </script>
+</body>
+</html>
